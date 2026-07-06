@@ -1,4 +1,3 @@
-import shutil
 from pathlib import Path
 from pathlib import PurePosixPath
 from typing import Annotated
@@ -8,32 +7,24 @@ from fastapi.responses import FileResponse
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.api.route_helpers import require_project
 from app.core.config import settings
 from app.db import get_db
-from app.models import InferencePrediction, InferenceRun, Job, ModelArtifact, Project, TrainingRun
+from app.models import InferencePrediction, InferenceRun, Job, ModelArtifact, TrainingRun
 from app.schemas import InferencePredictionRead, InferenceRunCreate, InferenceRunRead
 from app.services.ids import new_id
 from app.services.jobs import enqueue_job
+from app.services.path_safety import remove_managed_path
 from app.services.storage import StoragePaths
 
 router = APIRouter(prefix="/api/projects/{project_id}/inference-runs", tags=["inference"])
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
-def _require_project(db: Session, project_id: str) -> Project:
-    project = db.get(Project, project_id)
-    if project is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="프로젝트를 찾을 수 없습니다.",
-        )
-    return project
-
-
 def _require_project_artifact(
     db: Session, project_id: str, artifact_id: str
 ) -> tuple[ModelArtifact, TrainingRun]:
-    _require_project(db, project_id)
+    require_project(db, project_id)
     artifact = db.get(ModelArtifact, artifact_id)
     if artifact is None:
         raise HTTPException(
@@ -152,7 +143,7 @@ def _store_inference_uploads(
 
 
 def _require_inference_run(db: Session, project_id: str, run_id: str) -> InferenceRun:
-    _require_project(db, project_id)
+    require_project(db, project_id)
     run = db.get(InferenceRun, run_id)
     if run is None or run.project_id != project_id:
         raise HTTPException(
@@ -160,23 +151,6 @@ def _require_inference_run(db: Session, project_id: str, run_id: str) -> Inferen
             detail="추론 실행을 찾을 수 없습니다.",
         )
     return run
-
-
-def _is_relative_to(path: Path, parent: Path) -> bool:
-    try:
-        path.resolve().relative_to(parent.resolve())
-    except ValueError:
-        return False
-    return True
-
-
-def _remove_managed_path(path: Path | None, managed_root: Path) -> None:
-    if path is None or not _is_relative_to(path, managed_root) or not path.exists():
-        return
-    if path.is_dir():
-        shutil.rmtree(path)
-    else:
-        path.unlink()
 
 
 def _managed_inference_roots(project_id: str) -> tuple[Path, Path]:
@@ -279,7 +253,7 @@ def list_inference_runs(
     project_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> list[InferenceRun]:
-    _require_project(db, project_id)
+    require_project(db, project_id)
     statement = (
         select(InferenceRun)
         .where(InferenceRun.project_id == project_id)
@@ -314,8 +288,8 @@ def delete_inference_run(
     db.delete(run)
     db.commit()
 
-    _remove_managed_path(output_path, output_root)
-    _remove_managed_path(managed_input_path, input_root)
+    remove_managed_path(output_path, output_root)
+    remove_managed_path(managed_input_path, input_root)
 
 
 @router.get("/{run_id}/predictions", response_model=list[InferencePredictionRead])

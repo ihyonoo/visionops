@@ -9,8 +9,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.route_helpers import require_project, require_training_run
 from app.db import SessionLocal, get_db
-from app.models import Dataset, DatasetSplit, Job, ModelArtifact, Project, TrainingRun
+from app.models import Dataset, DatasetSplit, Job, ModelArtifact, TrainingRun
 from app.schemas import (
     ModelArtifactRead,
     TrainingDownloadRead,
@@ -49,18 +50,8 @@ SAVE_DIR_PATTERN = re.compile(r"save_dir=([^,\n\r]+)")
 RESULTS_SAVED_PATTERN = re.compile(r"Results saved to\s+([^\n\r]+)")
 
 
-def _require_project(db: Session, project_id: str) -> Project:
-    project = db.get(Project, project_id)
-    if project is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="프로젝트를 찾을 수 없습니다.",
-        )
-    return project
-
-
 def _require_project_split(db: Session, project_id: str, split_id: str) -> tuple[Dataset, DatasetSplit]:
-    _require_project(db, project_id)
+    require_project(db, project_id)
     split = db.get(DatasetSplit, split_id)
     if split is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="split을 찾을 수 없습니다.")
@@ -69,17 +60,6 @@ def _require_project_split(db: Session, project_id: str, split_id: str) -> tuple
     if dataset is None or dataset.project_id != project_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="split을 찾을 수 없습니다.")
     return dataset, split
-
-
-def _require_training_run(db: Session, project_id: str, run_id: str) -> TrainingRun:
-    _require_project(db, project_id)
-    run = db.get(TrainingRun, run_id)
-    if run is None or run.project_id != project_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="학습 실행을 찾을 수 없습니다.",
-        )
-    return run
 
 
 def _strip_ansi(value: str) -> str:
@@ -111,7 +91,7 @@ def _logged_training_save_dir(run: TrainingRun) -> Path | None:
 def _require_training_artifact(
     db: Session, project_id: str, run_id: str, artifact_id: str
 ) -> ModelArtifact:
-    run = _require_training_run(db, project_id, run_id)
+    run = require_training_run(db, project_id, run_id)
     artifact = db.get(ModelArtifact, artifact_id)
     if artifact is None or artifact.training_run_id != run.id:
         raise HTTPException(
@@ -260,7 +240,7 @@ def list_training_runs(
     project_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> list[TrainingRun]:
-    _require_project(db, project_id)
+    require_project(db, project_id)
     statement = (
         select(TrainingRun)
         .where(TrainingRun.project_id == project_id)
@@ -275,7 +255,7 @@ def get_training_run(
     run_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> TrainingRun:
-    return _require_training_run(db, project_id, run_id)
+    return require_training_run(db, project_id, run_id)
 
 
 @router.post("/{run_id}/cancel", response_model=TrainingRunRead)
@@ -284,7 +264,7 @@ def cancel_training_run(
     run_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> TrainingRun:
-    run = _require_training_run(db, project_id, run_id)
+    run = require_training_run(db, project_id, run_id)
     if run.status in {"completed", "failed", "cancelled"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -318,7 +298,7 @@ def get_training_run_logs(
     db: Annotated[Session, Depends(get_db)],
     tail: Annotated[int, Query(ge=1, le=5000)] = 200,
 ) -> dict[str, int | list[str]]:
-    run = _require_training_run(db, project_id, run_id)
+    run = require_training_run(db, project_id, run_id)
     if run.log_path is None:
         return {"lines": [], "offset": 0}
     lines, offset = tail_log_with_offset(Path(run.log_path), max_lines=tail)
@@ -332,7 +312,7 @@ def stream_training_run_logs(
     offset: Annotated[int | None, Query(ge=0)] = None,
 ) -> StreamingResponse:
     with SessionLocal() as db:
-        run = _require_training_run(db, project_id, run_id)
+        run = require_training_run(db, project_id, run_id)
         log_path = Path(run.log_path) if run.log_path is not None else None
     return StreamingResponse(
         stream_log(log_path, follow_from_end=offset is None, start_position=offset),
@@ -350,7 +330,7 @@ def get_training_run_metrics(
     run_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, list[dict] | dict]:
-    run = _require_training_run(db, project_id, run_id)
+    run = require_training_run(db, project_id, run_id)
     results_csv_path = (
         Path(run.artifact_path) / "results.csv" if run.artifact_path is not None else None
     )
@@ -368,7 +348,7 @@ def list_training_run_artifacts(
     run_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> list[ModelArtifact]:
-    run = _require_training_run(db, project_id, run_id)
+    run = require_training_run(db, project_id, run_id)
     statement = (
         select(ModelArtifact)
         .where(ModelArtifact.training_run_id == run.id)
@@ -399,7 +379,7 @@ def list_training_run_downloads(
     run_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> list[dict]:
-    run = _require_training_run(db, project_id, run_id)
+    run = require_training_run(db, project_id, run_id)
     try:
         artifact_dir = _training_run_artifact_dir(run)
     except HTTPException:
@@ -434,7 +414,7 @@ def get_training_run_thumbnail(
     run_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> FileResponse:
-    run = _require_training_run(db, project_id, run_id)
+    run = require_training_run(db, project_id, run_id)
     artifact_dir = _training_run_artifact_dir(run)
     thumbnail_path = _training_thumbnail_path(artifact_dir)
     if thumbnail_path is None:
@@ -456,7 +436,7 @@ def download_training_run_file(
     filename: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> FileResponse:
-    run = _require_training_run(db, project_id, run_id)
+    run = require_training_run(db, project_id, run_id)
     artifact_dir = _training_run_artifact_dir(run).resolve()
     file_path = (artifact_dir / filename).resolve()
     if file_path.parent != artifact_dir:
@@ -491,7 +471,7 @@ def download_training_results_csv(
     run_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> FileResponse:
-    run = _require_training_run(db, project_id, run_id)
+    run = require_training_run(db, project_id, run_id)
     try:
         artifact_dir = _training_run_artifact_dir(run)
     except HTTPException:

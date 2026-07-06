@@ -6,7 +6,9 @@ import { apiGet, apiUrl } from "../api/client";
 import { workRunsQueryRefetchInterval } from "../api/realtime";
 import type { JsonObject, Project, TrainingRun } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
-import { useLanguage, type Language } from "../i18n/LanguageProvider";
+import { useLanguage } from "../i18n/LanguageProvider";
+import { formatDateTime, isFiniteNumber, timestamp } from "../utils/format";
+import { formatMetricValue, metricLabel } from "../utils/trainingMetrics";
 
 type TrainingManagementPageProps = {
   onOpenRun?: (projectId: string, runId: string) => void;
@@ -29,47 +31,6 @@ const metricSortKeys: Record<Extract<TrainingSortKey, "map50" | "precision" | "r
   precision: ["best_precision", "metrics/precision(B)", "precision"],
   recall: ["best_recall", "metrics/recall(B)", "recall"],
 };
-
-function formatDate(value: string | null | undefined, language: Language): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(language === "en" ? "en-US" : "ko-KR", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function metricLabel(key: string): string {
-  const labels: Record<string, string> = {
-    best_mAP50: "mAP50",
-    best_mAP50_95: "mAP50-95",
-    "best_mAP50-95": "mAP50-95",
-    best_precision: "Precision",
-    best_recall: "Recall",
-    "metrics/mAP50(B)": "mAP50",
-    "metrics/mAP50-95(B)": "mAP50-95",
-    "metrics/precision(B)": "Precision",
-    "metrics/recall(B)": "Recall",
-  };
-  return labels[key] ?? key.replace(/^metrics\//u, "").replace(/\(B\)$/u, "");
-}
-
-function formatMetricValue(value: number): string {
-  if (Math.abs(value) < 1 && value !== 0) return value.toFixed(4);
-  if (Math.abs(value) < 100) return value.toFixed(3).replace(/\.?0+$/u, "");
-  return value.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
-}
-
-function timestamp(value: string | null | undefined): number {
-  if (!value) return 0;
-  const time = new Date(value).getTime();
-  return Number.isFinite(time) ? time : 0;
-}
 
 function runFreshness(run: TrainingRun): number {
   return Math.max(timestamp(run.finished_at), timestamp(run.updated_at), timestamp(run.created_at));
@@ -237,7 +198,7 @@ export function TrainingManagementPage({
                           </span>
                           <span>
                             <CalendarClock aria-hidden="true" size={14} />
-                            {formatDate(run.created_at, language)}
+                            {formatDateTime(run.created_at, language)}
                           </span>
                         </span>
                         {metrics.length > 0 ? (

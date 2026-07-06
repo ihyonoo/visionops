@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.api.route_helpers import require_dataset, require_project
 from app.core.config import settings
 from app.db import get_db
 from app.models import (
@@ -17,7 +18,6 @@ from app.models import (
     InferenceRun,
     Job,
     ModelArtifact,
-    Project,
     TrainingRun,
 )
 from app.schemas import DatasetCreate, DatasetRead, DatasetUpdate
@@ -27,21 +27,6 @@ from app.services.storage import StoragePaths
 
 router = APIRouter(prefix="/api/projects/{project_id}/datasets", tags=["datasets"])
 IMAGE_EXTENSIONS = {".bmp", ".jpeg", ".jpg", ".png", ".webp"}
-
-
-def _require_project(db: Session, project_id: str) -> Project:
-    project = db.get(Project, project_id)
-    if project is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
-def _require_dataset(db: Session, project_id: str, dataset_id: str) -> Dataset:
-    _require_project(db, project_id)
-    dataset = db.get(Dataset, dataset_id)
-    if dataset is None or dataset.project_id != project_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
-    return dataset
 
 
 def _first_dataset_image(dataset: Dataset) -> Path | None:
@@ -83,7 +68,7 @@ def create_dataset(
     payload: DatasetCreate,
     db: Annotated[Session, Depends(get_db)],
 ) -> Dataset:
-    _require_project(db, project_id)
+    require_project(db, project_id, detail="Project not found")
     class_names, image_count, label_count = _dataset_inventory(Path(payload.source_path))
     dataset = Dataset(
         id=new_id("ds"),
@@ -175,7 +160,7 @@ def upload_dataset(
     data_yaml: Annotated[UploadFile, File()],
     db: Annotated[Session, Depends(get_db)],
 ) -> Dataset:
-    _require_project(db, project_id)
+    require_project(db, project_id, detail="Project not found")
     dataset_id = new_id("ds")
     dataset_root = _save_dataset_upload(
         project_id=project_id,
@@ -214,7 +199,7 @@ def upload_dataset(
 
 @router.get("", response_model=list[DatasetRead])
 def list_datasets(project_id: str, db: Annotated[Session, Depends(get_db)]) -> list[Dataset]:
-    _require_project(db, project_id)
+    require_project(db, project_id, detail="Project not found")
     statement = (
         select(Dataset)
         .where(Dataset.project_id == project_id)
@@ -229,7 +214,7 @@ def get_dataset(
     dataset_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> Dataset:
-    return _require_dataset(db, project_id, dataset_id)
+    return require_dataset(db, project_id, dataset_id)
 
 
 @router.patch("/{dataset_id}", response_model=DatasetRead)
@@ -239,7 +224,7 @@ def update_dataset(
     payload: DatasetUpdate,
     db: Annotated[Session, Depends(get_db)],
 ) -> Dataset:
-    dataset = _require_dataset(db, project_id, dataset_id)
+    dataset = require_dataset(db, project_id, dataset_id)
     dataset.name = payload.name
     db.add(dataset)
     db.commit()
@@ -253,7 +238,7 @@ def get_dataset_thumbnail(
     dataset_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> FileResponse:
-    dataset = _require_dataset(db, project_id, dataset_id)
+    dataset = require_dataset(db, project_id, dataset_id)
     image_path = _first_dataset_image(dataset)
     if image_path is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset thumbnail not found")
@@ -281,7 +266,7 @@ def delete_dataset(
     dataset_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> None:
-    dataset = _require_dataset(db, project_id, dataset_id)
+    dataset = require_dataset(db, project_id, dataset_id)
     training_run_ids = list(
         db.scalars(select(TrainingRun.id).where(TrainingRun.dataset_id == dataset_id))
     )

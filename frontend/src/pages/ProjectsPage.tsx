@@ -4,22 +4,14 @@ import { FormEvent, KeyboardEvent, useState } from "react";
 
 import { apiDelete, apiGet, apiPatch, apiPost, apiUrl } from "../api/client";
 import type { Project, ProjectCreate, ProjectUpdate } from "../api/types";
-import { useLanguage, type Language } from "../i18n/LanguageProvider";
+import { useLanguage } from "../i18n/LanguageProvider";
+import { formatDateTime } from "../utils/format";
 
 type ProjectsPageProps = {
   onProjectDeleted: (projectId: string) => void;
   onSelectProject: (projectId: string) => void;
   selectedProjectId: string | null;
 };
-
-function formatDate(value: string, language: Language): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat(language === "en" ? "en-US" : "ko-KR", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
 
 function ProjectThumbnail({ project }: { project: Project }) {
   const [hasImage, setHasImage] = useState(true);
@@ -246,7 +238,7 @@ export function ProjectsPage({ onProjectDeleted, onSelectProject, selectedProjec
                     </span>
                     <span className="project-card__meta">
                       <span>{project.task_type === "detection" ? t("projects.detection") : project.task_type}</span>
-                      <span>{t("projects.columnUpdated")} {formatDate(project.updated_at, language)}</span>
+                      <span>{t("projects.columnUpdated")} {formatDateTime(project.updated_at, language)}</span>
                     </span>
                   </article>
                 ))}

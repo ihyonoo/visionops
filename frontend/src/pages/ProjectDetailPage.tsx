@@ -34,6 +34,7 @@ import { LogViewer } from "../components/LogViewer";
 import { LocalPathActions } from "../components/LocalPathActions";
 import { StatusBadge } from "../components/StatusBadge";
 import { useLanguage, type Language, type TranslationFunction } from "../i18n/LanguageProvider";
+import { formatCount } from "../utils/format";
 import { isManagedVisionOpsPath } from "../utils/localPaths";
 import { TrainingRunPage } from "./TrainingRunPage";
 import type {
@@ -504,22 +505,6 @@ function predictionImageUrl(
   return apiUrl(
     `/api/projects/${projectId}/inference-runs/${runId}/predictions/${prediction.id}/image?v=${cacheKey}`,
   );
-}
-
-function formatCount(value: number | null | undefined, language: Language): string {
-  return typeof value === "number" && Number.isFinite(value)
-    ? value.toLocaleString(language === "en" ? "en-US" : "ko-KR")
-    : "0";
-}
-
-function formatDate(value: string | null | undefined, language: Language): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(language === "en" ? "en-US" : "ko-KR", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
 }
 
 function DatasetUploadPicker({

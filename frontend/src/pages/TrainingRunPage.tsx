@@ -10,6 +10,8 @@ import { LocalPathActions } from "../components/LocalPathActions";
 import { MetricChart } from "../components/MetricChart";
 import { StatusBadge } from "../components/StatusBadge";
 import { useLanguage, type Language } from "../i18n/LanguageProvider";
+import { formatDateTime, isFiniteNumber } from "../utils/format";
+import { formatMetricValue, metricLabel } from "../utils/trainingMetrics";
 
 type TrainingRunPageProps = {
   initialRun?: TrainingRun | null;
@@ -55,16 +57,6 @@ const QUALITY_PRIORITY_KEYS = [
   "fitness",
 ];
 
-function formatDateTime(value: string | null | undefined, language: Language): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(language === "en" ? "en-US" : "ko-KR", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
 function formatElapsed(
   startedAt: string | null | undefined,
   finishedAt: string | null | undefined,
@@ -87,32 +79,6 @@ function formatElapsed(
   if (hours > 0) return `${hours}h ${minutes}m`;
   if (minutes > 0) return `${minutes}m ${seconds}s`;
   return `${seconds}s`;
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function metricLabel(key: string): string {
-  const labels: Record<string, string> = {
-    best_mAP50: "mAP50",
-    best_mAP50_95: "mAP50-95",
-    "best_mAP50-95": "mAP50-95",
-    best_precision: "Precision",
-    best_recall: "Recall",
-    last_epoch: "Last epoch",
-    "metrics/mAP50(B)": "mAP50",
-    "metrics/mAP50-95(B)": "mAP50-95",
-    "metrics/precision(B)": "Precision",
-    "metrics/recall(B)": "Recall",
-  };
-  return labels[key] ?? key.replace(/^metrics\//, "").replace(/\(B\)$/u, "");
-}
-
-function formatMetricValue(value: number): string {
-  if (Math.abs(value) < 1 && value !== 0) return value.toFixed(4);
-  if (Math.abs(value) < 100) return value.toFixed(3).replace(/\.?0+$/u, "");
-  return value.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
 }
 
 function orderedNumericKeys(

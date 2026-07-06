@@ -6,11 +6,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.route_helpers import require_dataset, require_split
 from app.core.config import settings
 from app.db import get_db
-from app.models import Dataset, DatasetSplit, Project, TrainingRun
+from app.models import DatasetSplit, TrainingRun
 from app.schemas import DatasetSplitCreate, DatasetSplitRead, DatasetSplitUpdate
 from app.services.ids import new_id
+from app.services.path_safety import is_relative_to
 from app.services.split import create_copy_split
 from app.services.storage import StoragePaths
 
@@ -20,48 +22,24 @@ router = APIRouter(
 )
 
 
-def _require_project(db: Session, project_id: str) -> Project:
-    project = db.get(Project, project_id)
-    if project is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
-    return project
-
-
-def _require_dataset(db: Session, project_id: str, dataset_id: str) -> Dataset:
-    _require_project(db, project_id)
-    dataset = db.get(Dataset, dataset_id)
-    if dataset is None or dataset.project_id != project_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found")
-    return dataset
-
-
-def _require_split(db: Session, project_id: str, dataset_id: str, split_id: str) -> DatasetSplit:
-    _require_dataset(db, project_id, dataset_id)
-    split = db.get(DatasetSplit, split_id)
-    if split is None or split.dataset_id != dataset_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="split을 찾을 수 없습니다.")
-    return split
-
-
 def _remove_split_root(split_root: Path) -> None:
     shutil.rmtree(split_root, ignore_errors=True)
 
 
 def _is_managed_split_path(path: Path, project_id: str, dataset_id: str) -> bool:
+    managed_root = (
+        StoragePaths(settings.artifact_root)
+        .ensure_root()
+        / "projects"
+        / project_id
+        / "datasets"
+        / dataset_id
+        / "splits"
+    )
     try:
-        resolved_path = path.resolve()
-        managed_root = (
-            StoragePaths(settings.artifact_root)
-            .ensure_root()
-            / "projects"
-            / project_id
-            / "datasets"
-            / dataset_id
-            / "splits"
-        ).resolve()
+        return is_relative_to(path, managed_root) and path.resolve() != managed_root.resolve()
     except OSError:
         return False
-    return managed_root in resolved_path.parents
 
 
 @router.post("", response_model=DatasetSplitRead, status_code=status.HTTP_201_CREATED)
@@ -86,7 +64,7 @@ def create_split(
             detail="train_ratio, val_ratio, test_ratio의 합은 1.0이어야 합니다.",
         )
 
-    dataset = _require_dataset(db, project_id, dataset_id)
+    dataset = require_dataset(db, project_id, dataset_id)
 
     split_id = new_id("spl")
     split_root = StoragePaths(settings.artifact_root).split_dir(project_id, dataset_id, split_id)
@@ -140,7 +118,7 @@ def list_splits(
     dataset_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> list[DatasetSplit]:
-    _require_dataset(db, project_id, dataset_id)
+    require_dataset(db, project_id, dataset_id)
     statement = (
         select(DatasetSplit)
         .where(DatasetSplit.dataset_id == dataset_id)
@@ -157,7 +135,7 @@ def update_split(
     payload: DatasetSplitUpdate,
     db: Annotated[Session, Depends(get_db)],
 ) -> DatasetSplit:
-    split = _require_split(db, project_id, dataset_id, split_id)
+    split = require_split(db, project_id, dataset_id, split_id)
     split.name = payload.name
     db.add(split)
     db.commit()
@@ -172,7 +150,7 @@ def delete_split(
     split_id: str,
     db: Annotated[Session, Depends(get_db)],
 ) -> None:
-    split = _require_split(db, project_id, dataset_id, split_id)
+    split = require_split(db, project_id, dataset_id, split_id)
     training_run = db.scalar(select(TrainingRun.id).where(TrainingRun.split_id == split_id))
     if training_run is not None:
         raise HTTPException(
