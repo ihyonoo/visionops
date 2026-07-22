@@ -21,6 +21,10 @@ type TrainingRunPageProps = {
 };
 
 const SUMMARY_PRIORITY_KEYS = [
+  "best_accuracy_top1",
+  "best_accuracy_top5",
+  "metrics/accuracy_top1",
+  "metrics/accuracy_top5",
   "best_mAP50",
   "best_mAP50_95",
   "best_mAP50-95",
@@ -34,6 +38,8 @@ const SUMMARY_PRIORITY_KEYS = [
   "mAP50-95",
   "precision",
   "recall",
+  "last_val_loss",
+  "last_train_loss",
 ];
 
 const LOSS_PRIORITY_KEYS = [
@@ -43,9 +49,13 @@ const LOSS_PRIORITY_KEYS = [
   "val/box_loss",
   "val/cls_loss",
   "val/dfl_loss",
+  "train/loss",
+  "val/loss",
 ];
 
 const QUALITY_PRIORITY_KEYS = [
+  "metrics/accuracy_top1",
+  "metrics/accuracy_top5",
   "metrics/mAP50(B)",
   "metrics/mAP50-95(B)",
   "metrics/precision(B)",

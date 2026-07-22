@@ -18,10 +18,11 @@ from app.models import (
     InferenceRun,
     Job,
     ModelArtifact,
+    Project,
     TrainingRun,
 )
 from app.schemas import DatasetCreate, DatasetRead, DatasetUpdate
-from app.services.dataset_validation import load_class_names
+from app.services.dataset_validation import load_class_names, validate_classification_dataset
 from app.services.ids import new_id
 from app.services.storage import StoragePaths
 
@@ -62,25 +63,51 @@ def _dataset_inventory(dataset_root: Path) -> tuple[list[str], int, int]:
     return class_names, image_count, label_count
 
 
+def _dataset_inventory_for_project(
+    project: Project, dataset_root: Path
+) -> tuple[list[str], int, int, str, str, dict]:
+    """Return (class_names, image_count, label_count, format, status, summary) by task."""
+    if project.task_type == "classification":
+        result = validate_classification_dataset(dataset_root)
+        return (
+            result.class_names,
+            result.image_count,
+            result.label_count,
+            "yolo-classification",
+            result.status,
+            result.to_summary(),
+        )
+
+    class_names, image_count, label_count = _dataset_inventory(dataset_root)
+    return class_names, image_count, label_count, "yolo", "unknown", {}
+
+
 @router.post("", response_model=DatasetRead, status_code=status.HTTP_201_CREATED)
 def create_dataset(
     project_id: str,
     payload: DatasetCreate,
     db: Annotated[Session, Depends(get_db)],
 ) -> Dataset:
-    require_project(db, project_id, detail="Project not found")
-    class_names, image_count, label_count = _dataset_inventory(Path(payload.source_path))
+    project = require_project(db, project_id, detail="Project not found")
+    (
+        class_names,
+        image_count,
+        label_count,
+        dataset_format,
+        validation_status,
+        validation_summary,
+    ) = _dataset_inventory_for_project(project, Path(payload.source_path))
     dataset = Dataset(
         id=new_id("ds"),
         project_id=project_id,
         name=payload.name,
         source_path=payload.source_path,
-        format="yolo",
+        format=dataset_format,
         class_names=class_names,
         image_count=image_count,
         label_count=label_count,
-        validation_status="unknown",
-        validation_summary={},
+        validation_status=validation_status,
+        validation_summary=validation_summary,
     )
     db.add(dataset)
     db.commit()
@@ -160,7 +187,12 @@ def upload_dataset(
     data_yaml: Annotated[UploadFile, File()],
     db: Annotated[Session, Depends(get_db)],
 ) -> Dataset:
-    require_project(db, project_id, detail="Project not found")
+    project = require_project(db, project_id, detail="Project not found")
+    if project.task_type == "classification":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Classification 데이터셋은 경로 등록을 먼저 지원합니다.",
+        )
     dataset_id = new_id("ds")
     dataset_root = _save_dataset_upload(
         project_id=project_id,

@@ -1065,3 +1065,124 @@ def test_delete_inference_run_removes_records_jobs_and_managed_files(client, db,
     assert db.get(Job, job_id) is None
     assert not output_dir.exists()
     assert not input_dir.exists()
+
+
+def make_fake_yolo_classify_predict(tmp_path: Path) -> Path:
+    executable = tmp_path / "bin" / "yolo"
+    executable.parent.mkdir(parents=True, exist_ok=True)
+    executable.write_text(
+        """#!/usr/bin/env python3
+import shutil
+import sys
+from pathlib import Path
+
+if sys.argv[1:3] != ["classify", "predict"]:
+    print("unexpected task", sys.argv[1:3])
+    sys.exit(8)
+args = dict(arg.split("=", 1) for arg in sys.argv[3:] if "=" in arg)
+source = Path(args["source"])
+run_dir = Path(args["project"]) / args["name"]
+(run_dir / "labels").mkdir(parents=True, exist_ok=True)
+for input_image in sorted(p for p in source.iterdir() if p.suffix.lower() == ".jpg"):
+    shutil.copy2(input_image, run_dir / input_image.name)
+    (run_dir / "labels" / f"{input_image.stem}.txt").write_text(
+        "0.90 ok\\n0.10 ng\\n", encoding="utf-8"
+    )
+print("fake classify predict")
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    return executable
+
+
+def test_build_yolo_classification_predict_command(tmp_path):
+    command = build_yolo_predict_command(
+        task_type="classification",
+        model_path=tmp_path / "best.pt",
+        input_path=tmp_path / "images",
+        output_dir=tmp_path / "runs" / "predict",
+        config={"conf": 0.25, "imgsz": 224},
+    )
+
+    assert command[:3] == ["yolo", "classify", "predict"]
+    assert f"model={tmp_path / 'best.pt'}" in command
+    assert f"source={tmp_path / 'images'}" in command
+    assert "save_txt=True" in command
+    assert not any(part.startswith("conf=") for part in command)
+
+
+def test_inference_worker_stores_classification_ranking(db, tmp_path, monkeypatch):
+    project = Project(
+        id="project-cls", name="분류", slug="classification", description="", task_type="classification"
+    )
+    dataset = Dataset(
+        id="dataset-cls",
+        project_id=project.id,
+        name="cls",
+        source_path=str(tmp_path / "dataset"),
+        format="yolo-classification",
+        class_names=["ng", "ok"],
+        image_count=1,
+        label_count=0,
+        validation_status="valid",
+        validation_summary={},
+    )
+    training_run = TrainingRun(
+        id="training-cls",
+        project_id=project.id,
+        dataset_id=dataset.id,
+        split_id="split-cls",
+        name="baseline",
+        model_name="yolo26s-cls",
+        trainer="ultralytics",
+        status="completed",
+        config={},
+        metrics_summary={},
+    )
+    artifact_path = tmp_path / "best.pt"
+    artifact_path.write_text("weights", encoding="utf-8")
+    artifact = ModelArtifact(
+        id="artifact-cls",
+        training_run_id=training_run.id,
+        kind="best",
+        path=str(artifact_path),
+        metrics_snapshot={},
+    )
+    input_dir = tmp_path / "images"
+    input_dir.mkdir()
+    Image.new("RGB", (64, 64), color="white").save(input_dir / "sample.jpg")
+    run = InferenceRun(
+        id="inference-cls",
+        project_id=project.id,
+        model_artifact_id=artifact.id,
+        name="cls-infer",
+        input_type="folder",
+        input_path=str(input_dir),
+        status="queued",
+        config={"imgsz": 224},
+    )
+    job = Job(id="job-infer-cls", type="inference", target_id=run.id, status="running")
+    db.add_all([project, dataset, training_run, artifact, run, job])
+    db.commit()
+
+    fake_yolo = make_fake_yolo_classify_predict(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_yolo.parent}:{os.environ.get('PATH', '')}")
+
+    handle_inference_job(db, job)
+
+    db.refresh(run)
+    assert run.status == "completed"
+    assert run.prediction_count == 1
+    prediction = db.scalar(
+        select(InferencePrediction).where(InferencePrediction.inference_run_id == run.id)
+    )
+    assert prediction is not None
+    ranking = prediction.prediction_json["ranking"]
+    assert ranking[0]["class_name"] == "ok"
+    assert ranking[0]["confidence"] == 0.9
+    assert prediction.prediction_json["top"]["class_name"] == "ok"
+    assert prediction.max_confidence == 0.9
+    assert prediction.output_image_path.endswith("sample.jpg")
+    assert Path(prediction.output_image_path).is_file()

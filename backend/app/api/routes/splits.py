@@ -6,14 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.route_helpers import require_dataset, require_split
+from app.api.route_helpers import require_dataset, require_project, require_split
 from app.core.config import settings
 from app.db import get_db
 from app.models import DatasetSplit, TrainingRun
 from app.schemas import DatasetSplitCreate, DatasetSplitRead, DatasetSplitUpdate
 from app.services.ids import new_id
 from app.services.path_safety import is_relative_to
-from app.services.split import create_copy_split
+from app.services.split import create_classification_copy_split, create_copy_split
 from app.services.storage import StoragePaths
 
 router = APIRouter(
@@ -64,12 +64,18 @@ def create_split(
             detail="train_ratio, val_ratio, test_ratio의 합은 1.0이어야 합니다.",
         )
 
+    project = require_project(db, project_id)
     dataset = require_dataset(db, project_id, dataset_id)
 
     split_id = new_id("spl")
     split_root = StoragePaths(settings.artifact_root).split_dir(project_id, dataset_id, split_id)
+    split_builder = (
+        create_classification_copy_split
+        if project.task_type == "classification"
+        else create_copy_split
+    )
     try:
-        split_result = create_copy_split(
+        split_result = split_builder(
             dataset_root=Path(dataset.source_path),
             split_root=split_root,
             train_ratio=payload.train_ratio,

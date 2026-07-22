@@ -24,6 +24,82 @@ class ValidationResult:
         return asdict(self)
 
 
+CLASSIFICATION_SUBSETS = ("train", "val", "test")
+
+
+def _classification_class_names(dataset_root: Path) -> list[str]:
+    if any((dataset_root / subset).is_dir() for subset in CLASSIFICATION_SUBSETS):
+        class_names: set[str] = set()
+        for subset in CLASSIFICATION_SUBSETS:
+            subset_root = dataset_root / subset
+            if not subset_root.is_dir():
+                continue
+            class_names.update(
+                child.name for child in subset_root.iterdir() if child.is_dir()
+            )
+        return sorted(class_names)
+
+    return sorted(
+        child.name
+        for child in dataset_root.iterdir()
+        if child.is_dir() and child.name not in {"images", "labels"}
+    )
+
+
+def _classification_images_for_class(dataset_root: Path, class_name: str) -> list[Path]:
+    subset_roots = [dataset_root / subset / class_name for subset in CLASSIFICATION_SUBSETS]
+    existing_subset_roots = [root for root in subset_roots if root.is_dir()]
+    roots = existing_subset_roots or [dataset_root / class_name]
+    return sorted(
+        path
+        for root in roots
+        for path in root.rglob("*")
+        if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
+    )
+
+
+def validate_classification_dataset(dataset_root: Path) -> ValidationResult:
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    if not dataset_root.exists():
+        return ValidationResult(
+            status="invalid", errors=[f"Dataset path does not exist: {dataset_root}"]
+        )
+
+    class_names = _classification_class_names(dataset_root)
+    if len(class_names) < 2:
+        errors.append("Classification 데이터셋은 최소 2개 class directory가 필요합니다.")
+
+    class_distribution: dict[str, int] = {}
+    image_count = 0
+    for class_name in class_names:
+        images = _classification_images_for_class(dataset_root, class_name)
+        class_distribution[class_name] = len(images)
+        image_count += len(images)
+        if not images:
+            errors.append(f"class directory에 이미지가 없습니다: {class_name}")
+        for image_path in images:
+            try:
+                with Image.open(image_path) as image:
+                    image.verify()
+            except Exception as exc:
+                errors.append(f"Corrupt image {image_path}: {exc}")
+
+    if class_names and image_count == 0:
+        errors.append("Classification 데이터셋에 이미지가 없습니다.")
+
+    return ValidationResult(
+        status="invalid" if errors else "valid",
+        class_names=class_names,
+        image_count=image_count,
+        label_count=0,
+        warnings=warnings,
+        errors=errors,
+        class_distribution=class_distribution,
+    )
+
+
 def _normalize_names(raw_names: Any) -> list[str]:
     if isinstance(raw_names, list):
         return [str(name) for name in raw_names]

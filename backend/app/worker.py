@@ -229,11 +229,20 @@ def handle_training_job(db: Session, job: Job) -> None:
     run.log_path = str(stdout_log_path)
     db.commit()
 
+    project = db.get(Project, run.project_id)
+    task_type = project.task_type if project is not None else "detection"
+    data_path = (
+        Path(split.split_path)
+        if task_type == "classification"
+        else Path(split.dataset_yaml_path)
+    )
+
     config = _training_config(run)
     try:
         result = run_yolo_training(
+            task_type=task_type,
             model_name=run.model_name,
-            data_yaml_path=Path(split.dataset_yaml_path),
+            data_path=data_path,
             config=config,
             run_parent=run_dir.parent,
             run_name=run_dir.name,
@@ -582,6 +591,97 @@ def _write_inference_predictions(
     return len(predictions_payload)
 
 
+def _parse_classification_label_file(label_path: Path, class_names: list[str]) -> list[dict]:
+    ranking: list[dict] = []
+    if not label_path.is_file():
+        return ranking
+
+    for line in label_path.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        try:
+            confidence = float(parts[0])
+        except ValueError:
+            continue
+        class_name = " ".join(parts[1:])
+        class_id = class_names.index(class_name) if class_name in class_names else -1
+        ranking.append(
+            {
+                "class_id": class_id,
+                "class_name": class_name,
+                "confidence": confidence,
+            }
+        )
+    return ranking
+
+
+def _write_classification_predictions(
+    db: Session,
+    *,
+    run: InferenceRun,
+    output_dir: Path,
+    class_names: list[str],
+) -> int:
+    predictions_payload: list[dict] = []
+    db.execute(delete(InferencePrediction).where(InferencePrediction.inference_run_id == run.id))
+    input_by_relative, _input_by_name = _input_image_index(Path(run.input_path))
+    recorded_inputs: set[str] = set()
+
+    def add_prediction(*, image_path: Path, output_image_path: str, ranking: list[dict]) -> None:
+        top = ranking[0] if ranking else {}
+        prediction_json = {
+            "image_path": str(image_path),
+            "output_image_path": output_image_path,
+            "ranking": ranking,
+            "top": top,
+        }
+        predictions_payload.append(prediction_json)
+        recorded_inputs.add(str(image_path))
+        db.add(
+            InferencePrediction(
+                id=new_id("pred"),
+                inference_run_id=run.id,
+                image_path=str(image_path),
+                output_image_path=output_image_path,
+                prediction_json=prediction_json,
+                class_names=[entry["class_name"] for entry in ranking],
+                max_confidence=float(top.get("confidence", 0.0) or 0.0),
+            )
+        )
+
+    for rendered_image in _rendered_images(output_dir):
+        ranking = _parse_classification_label_file(
+            _label_path_for_rendered_image(output_dir, rendered_image),
+            class_names,
+        )
+        source_image_path = Path(_source_image_path(run, rendered_image))
+        add_prediction(
+            image_path=source_image_path,
+            output_image_path=str(rendered_image),
+            ranking=ranking,
+        )
+
+    for image_path in input_by_relative.values():
+        if str(image_path) in recorded_inputs:
+            continue
+        add_prediction(image_path=image_path, output_image_path="", ranking=[])
+
+    (output_dir / "predictions.json").write_text(
+        json.dumps(
+            {
+                "run_id": run.id,
+                "prediction_count": len(predictions_payload),
+                "predictions": predictions_payload,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return len(predictions_payload)
+
+
 def handle_inference_job(db: Session, job: Job) -> None:
     run = db.get(InferenceRun, job.target_id)
     if run is None:
@@ -592,6 +692,9 @@ def handle_inference_job(db: Session, job: Job) -> None:
     if artifact is None:
         _fail_inference_run(db, run, job, "추론에 사용할 모델 아티팩트를 찾을 수 없습니다.")
         return
+
+    project = db.get(Project, run.project_id)
+    task_type = project.task_type if project is not None else "detection"
 
     now = datetime.now(timezone.utc)
     output_dir = StoragePaths(settings.artifact_root).inference_run_dir(run.project_id, run.id)
@@ -604,6 +707,7 @@ def handle_inference_job(db: Session, job: Job) -> None:
     try:
         _ensure_valid_inference_inputs(run, artifact)
         result = run_yolo_inference(
+            task_type=task_type,
             model_path=Path(artifact.path),
             input_path=Path(run.input_path),
             output_dir=output_dir,
@@ -628,12 +732,20 @@ def handle_inference_job(db: Session, job: Job) -> None:
         return
 
     try:
-        prediction_count = _write_inference_predictions(
-            db,
-            run=run,
-            output_dir=result.output_dir,
-            class_names=_class_names_for_artifact(db, artifact),
-        )
+        if task_type == "classification":
+            prediction_count = _write_classification_predictions(
+                db,
+                run=run,
+                output_dir=result.output_dir,
+                class_names=_class_names_for_artifact(db, artifact),
+            )
+        else:
+            prediction_count = _write_inference_predictions(
+                db,
+                run=run,
+                output_dir=result.output_dir,
+                class_names=_class_names_for_artifact(db, artifact),
+            )
         run.prediction_count = prediction_count
         run.status = "completed"
         run.finished_at = datetime.now(timezone.utc)

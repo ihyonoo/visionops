@@ -309,3 +309,55 @@ def _image_bytes() -> bytes:
     buffer = BytesIO()
     Image.new("RGB", (16, 16), color="white").save(buffer, format="JPEG")
     return buffer.getvalue()
+
+
+def _make_classification_source(root: Path, per_class: int = 1) -> Path:
+    for class_name in ("ok", "ng"):
+        class_dir = root / class_name
+        class_dir.mkdir(parents=True)
+        for index in range(per_class):
+            Image.new("RGB", (16, 16), color="white").save(class_dir / f"{class_name}-{index}.jpg")
+    return root
+
+
+def test_create_classification_dataset_inventory(client, tmp_path):
+    project = client.post(
+        "/api/projects",
+        json={"name": "분류", "description": "", "task_type": "classification"},
+    )
+    project_id = project.json()["id"]
+    source = _make_classification_source(tmp_path / "cls", per_class=1)
+
+    response = client.post(
+        f"/api/projects/{project_id}/datasets",
+        json={"name": "cls", "source_path": str(source)},
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["class_names"] == ["ng", "ok"]
+    assert body["image_count"] == 2
+    assert body["label_count"] == 0
+    assert body["validation_status"] == "valid"
+
+
+def test_classification_project_rejects_multipart_upload(client, tmp_path):
+    from io import BytesIO
+
+    project = client.post(
+        "/api/projects",
+        json={"name": "분류", "description": "", "task_type": "classification"},
+    )
+    project_id = project.json()["id"]
+
+    response = client.post(
+        f"/api/projects/{project_id}/datasets/upload",
+        data={"name": "cls"},
+        files={
+            "images": ("images/a.jpg", BytesIO(b"x"), "image/jpeg"),
+            "labels": ("labels/a.txt", BytesIO(b"0 0.5 0.5 0.2 0.2"), "text/plain"),
+            "data_yaml": ("data.yaml", BytesIO(b"names: [ok, ng]"), "application/x-yaml"),
+        },
+    )
+
+    assert response.status_code == 400

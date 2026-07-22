@@ -45,6 +45,7 @@ import type {
   InferencePrediction,
   InferenceRun,
   ModelArtifact,
+  ProjectTaskType,
   RuntimeCheck,
   TrainingRun,
   TrainingRunCreate,
@@ -58,6 +59,7 @@ type ProjectDetailPageProps = {
   focusedInferenceRunId?: string | null;
   onTabChange: (tab: DetailTab) => void;
   projectId: string;
+  taskType?: ProjectTaskType;
 };
 
 const defaultTrainingConfig = {
@@ -207,6 +209,46 @@ const trainingModelGroups: Array<{
 ];
 
 const trainingModelOptions = trainingModelGroups.flatMap((group) => group.options);
+
+const classificationTrainingModelGroups: typeof trainingModelGroups = [
+  {
+    group: "YOLO26",
+    options: [
+      trainingModelOption("yolo26n-cls", "n", "nano"),
+      trainingModelOption("yolo26s-cls", "s", "small"),
+      trainingModelOption("yolo26m-cls", "m", "medium"),
+      trainingModelOption("yolo26l-cls", "l", "large"),
+      trainingModelOption("yolo26x-cls", "x", "xlarge"),
+    ],
+  },
+  {
+    group: "YOLO11",
+    options: [
+      trainingModelOption("yolo11n-cls", "n", "nano"),
+      trainingModelOption("yolo11s-cls", "s", "small"),
+      trainingModelOption("yolo11m-cls", "m", "medium"),
+      trainingModelOption("yolo11l-cls", "l", "large"),
+      trainingModelOption("yolo11x-cls", "x", "xlarge"),
+    ],
+  },
+  {
+    group: "YOLOv8",
+    options: [
+      trainingModelOption("yolov8n-cls", "n", "nano"),
+      trainingModelOption("yolov8s-cls", "s", "small"),
+      trainingModelOption("yolov8m-cls", "m", "medium"),
+      trainingModelOption("yolov8l-cls", "l", "large"),
+      trainingModelOption("yolov8x-cls", "x", "xlarge"),
+    ],
+  },
+];
+
+const classificationTrainingModelOptions = classificationTrainingModelGroups.flatMap(
+  (group) => group.options,
+);
+
+const DEFAULT_DETECTION_MODEL = "yolo26n";
+const DEFAULT_CLASSIFICATION_MODEL = "yolo26s-cls";
 
 const trainingPresetOptions: Array<{
   key: TrainingPresetKey;
@@ -507,6 +549,29 @@ function predictionImageUrl(
   );
 }
 
+type ClassificationRankingEntry = { class_name: string; confidence: number };
+
+function classificationRanking(prediction: InferencePrediction): ClassificationRankingEntry[] {
+  const raw = (prediction.prediction_json as { ranking?: unknown } | undefined)?.ranking;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry) => {
+      const item = entry as { class_name?: unknown; confidence?: unknown };
+      return {
+        class_name:
+          typeof item.class_name === "string" ? item.class_name : String(item.class_name ?? ""),
+        confidence:
+          typeof item.confidence === "number" ? item.confidence : Number(item.confidence ?? 0),
+      };
+    })
+    .filter((entry) => entry.class_name !== "");
+}
+
+function formatConfidence(value: number): string {
+  if (!Number.isFinite(value)) return "-";
+  return `${(value * 100).toFixed(1)}%`;
+}
+
 function DatasetUploadPicker({
   accept,
   description,
@@ -628,9 +693,17 @@ export function ProjectDetailPage({
   focusedInferenceRunId = null,
   onTabChange,
   projectId,
+  taskType = "detection",
 }: ProjectDetailPageProps) {
   const queryClient = useQueryClient();
   const { language, t } = useLanguage();
+  const isClassification = taskType === "classification";
+  const activeTrainingModelGroups = isClassification
+    ? classificationTrainingModelGroups
+    : trainingModelGroups;
+  const activeTrainingModelOptions = isClassification
+    ? classificationTrainingModelOptions
+    : trainingModelOptions;
   const previousInferenceStatusesRef = useRef<Map<string, string>>(new Map());
   const [datasetDialogOpen, setDatasetDialogOpen] = useState(false);
   const [datasetName, setDatasetName] = useState("");
@@ -1406,8 +1479,17 @@ export function ProjectDetailPage({
     }));
   }
 
+  useEffect(() => {
+    setTrainingModelName((current) => {
+      const isClsModel = current.endsWith("-cls");
+      if (isClassification && !isClsModel) return DEFAULT_CLASSIFICATION_MODEL;
+      if (!isClassification && isClsModel) return DEFAULT_DETECTION_MODEL;
+      return current;
+    });
+  }, [isClassification]);
+
   function applyTrainingModel(modelName: string) {
-    const modelOption = trainingModelOptions.find((option) => option.value === modelName);
+    const modelOption = activeTrainingModelOptions.find((option) => option.value === modelName);
     clearTrainingCommandPreview();
     setTrainingModelName(modelName);
     if (!modelOption) return;
@@ -2324,7 +2406,7 @@ export function ProjectDetailPage({
                   }}
                   value={trainingModelName}
                 >
-                  {trainingModelGroups.map((group) => (
+                  {activeTrainingModelGroups.map((group) => (
                     <optgroup key={group.group} label={group.group}>
                       {group.options.map((model) => (
                         <option key={model.value} value={model.value}>
@@ -2912,6 +2994,31 @@ export function ProjectDetailPage({
                                         <small>{t("inference.noResultImageHelp")}</small>
                                       </div>
                                     )}
+                                    {isClassification ? (
+                                      <div className="prediction-ranking">
+                                        {classificationRanking(prediction).length > 0 ? (
+                                          classificationRanking(prediction)
+                                            .slice(0, 5)
+                                            .map((entry, index) => (
+                                              <span
+                                                className="prediction-ranking__item"
+                                                key={`${prediction.id}-${index}`}
+                                              >
+                                                <span className="prediction-ranking__class">
+                                                  {entry.class_name}
+                                                </span>
+                                                <span className="prediction-ranking__conf">
+                                                  {formatConfidence(entry.confidence)}
+                                                </span>
+                                              </span>
+                                            ))
+                                        ) : (
+                                          <span className="prediction-ranking__empty">
+                                            {t("inference.noClassPrediction")}
+                                          </span>
+                                        )}
+                                      </div>
+                                    ) : null}
                                   </article>
                                 );
                               })}

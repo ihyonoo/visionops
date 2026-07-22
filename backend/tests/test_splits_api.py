@@ -254,3 +254,33 @@ def test_create_split_rolls_back_and_cleans_artifacts_when_commit_fails(
     assert response.json()["detail"] == "split 저장에 실패했습니다."
     assert _split_rows() == []
     assert _split_dirs(project_id, dataset_id) == []
+
+
+def test_create_classification_split_uses_class_folder_layout(client, tmp_path):
+    project = client.post(
+        "/api/projects",
+        json={"name": "분류", "description": "", "task_type": "classification"},
+    )
+    project_id = project.json()["id"]
+    dataset_root = tmp_path / "cls"
+    for class_name in ("ok", "ng"):
+        class_dir = dataset_root / class_name
+        class_dir.mkdir(parents=True)
+        for index in range(2):
+            Image.new("RGB", (16, 16), color="white").save(class_dir / f"{index}.jpg")
+    dataset = client.post(
+        f"/api/projects/{project_id}/datasets",
+        json={"name": "cls", "source_path": str(dataset_root)},
+    )
+    dataset_id = dataset.json()["id"]
+
+    response = client.post(
+        f"/api/projects/{project_id}/datasets/{dataset_id}/splits",
+        json={"name": "split", "train_ratio": 0.5, "val_ratio": 0.5, "test_ratio": 0, "seed": 3},
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["train_count"] == 2
+    assert body["val_count"] == 2
+    assert Path(body["dataset_yaml_path"]).is_dir()

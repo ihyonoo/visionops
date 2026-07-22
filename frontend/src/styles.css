@@ -3436,6 +3436,42 @@ button {
   line-height: 1.45;
 }
 
+.prediction-ranking {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+}
+
+.prediction-ranking__item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.prediction-ranking__item:first-child {
+  font-weight: 700;
+}
+
+.prediction-ranking__class {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prediction-ranking__conf {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.prediction-ranking__empty {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .prediction-card__body {
   display: grid;
   gap: 6px;

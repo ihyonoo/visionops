@@ -67,9 +67,17 @@ def summarize_metrics(rows: list[dict]) -> dict:
         "best_mAP50": ("metrics/mAP50(B)", "metrics/mAP50", "mAP50"),
         "best_precision": ("metrics/precision(B)", "metrics/precision", "precision"),
         "best_recall": ("metrics/recall(B)", "metrics/recall", "recall"),
+        "best_accuracy_top1": ("metrics/accuracy_top1", "accuracy_top1"),
+        "best_accuracy_top5": ("metrics/accuracy_top5", "accuracy_top5"),
     }
     for output_key, candidates in metric_map.items():
         value = _best_numeric(rows, candidates)
         if value is not None:
             summary[output_key] = value
+
+    last_row = rows[-1]
+    if isinstance(last_row.get("val/loss"), int | float):
+        summary["last_val_loss"] = last_row["val/loss"]
+    if isinstance(last_row.get("train/loss"), int | float):
+        summary["last_train_loss"] = last_row["train/loss"]
     return summary
