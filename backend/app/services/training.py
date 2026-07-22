@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 from collections.abc import Mapping
 from pathlib import Path
-import subprocess
 from typing import Any
+
+from app.services.process import stream_command_to_log
+
 
 @dataclass(frozen=True)
 class TrainingResult:
@@ -102,9 +104,7 @@ def run_yolo_training(
     from app.services.runtime import runtime_yolo_executable
 
     run_dir = run_parent / run_name
-    log_dir = run_dir / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    stdout_log_path = log_dir / "stdout.log"
+    stdout_log_path = run_dir / "logs" / "stdout.log"
     command = build_yolo_train_command(
         yolo_executable=yolo_executable or runtime_yolo_executable(),
         model_name=model_name,
@@ -114,19 +114,7 @@ def run_yolo_training(
         run_name=run_name,
     )
 
-    with stdout_log_path.open("w", encoding="utf-8") as log_file:
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-        )
-        assert process.stdout is not None
-        for line in process.stdout:
-            log_file.write(line)
-            log_file.flush()
-        exit_code = process.wait()
+    exit_code = stream_command_to_log(command, stdout_log_path)
 
     return TrainingResult(
         exit_code=exit_code,

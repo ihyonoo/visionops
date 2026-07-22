@@ -131,6 +131,24 @@ def notify_inference_finished(db: Session, run: InferenceRun, event_type: str) -
         db.rollback()
 
 
+def _fail_training_run(db: Session, run: TrainingRun, job: Job, message: str) -> None:
+    run.status = "failed"
+    run.finished_at = datetime.now(timezone.utc)
+    job.status = FAILED
+    job.error_message = message
+    db.commit()
+    notify_training_finished(db, run, "training_failed")
+
+
+def _fail_inference_run(db: Session, run: InferenceRun, job: Job, message: str) -> None:
+    run.status = "failed"
+    run.finished_at = datetime.now(timezone.utc)
+    job.status = FAILED
+    job.error_message = message
+    db.commit()
+    notify_inference_finished(db, run, "inference_failed")
+
+
 def _training_config(run: TrainingRun) -> dict:
     defaults = {
         "epochs": 50,
@@ -199,12 +217,7 @@ def handle_training_job(db: Session, job: Job) -> None:
 
     split = db.get(DatasetSplit, run.split_id)
     if split is None:
-        run.status = "failed"
-        run.finished_at = datetime.now(timezone.utc)
-        job.status = FAILED
-        job.error_message = "학습에 사용할 split을 찾을 수 없습니다."
-        db.commit()
-        notify_training_finished(db, run, "training_failed")
+        _fail_training_run(db, run, job, "학습에 사용할 split을 찾을 수 없습니다.")
         return
 
     now = datetime.now(timezone.utc)
@@ -226,46 +239,29 @@ def handle_training_job(db: Session, job: Job) -> None:
             run_name=run_dir.name,
         )
     except Exception as exc:
-        run.status = "failed"
-        run.finished_at = datetime.now(timezone.utc)
-        job.status = FAILED
         if isinstance(exc, FileNotFoundError):
-            job.error_message = "YOLO 실행 파일을 찾을 수 없습니다."
+            message = "YOLO 실행 파일을 찾을 수 없습니다."
         else:
-            job.error_message = str(exc) or "학습 실행에 실패했습니다."
-        db.commit()
-        notify_training_finished(db, run, "training_failed")
+            message = str(exc) or "학습 실행에 실패했습니다."
+        _fail_training_run(db, run, job, message)
         return
 
     run.artifact_path = str(result.run_dir)
     run.log_path = str(result.stdout_log_path)
     if result.exit_code != 0:
-        run.status = "failed"
-        run.finished_at = datetime.now(timezone.utc)
-        job.status = FAILED
-        job.error_message = f"학습 프로세스가 실패했습니다. 종료 코드: {result.exit_code}"
-        db.commit()
-        notify_training_finished(db, run, "training_failed")
+        _fail_training_run(
+            db, run, job, f"학습 프로세스가 실패했습니다. 종료 코드: {result.exit_code}"
+        )
         return
 
     if not result.results_csv_path.is_file():
-        run.status = "failed"
-        run.finished_at = datetime.now(timezone.utc)
-        job.status = FAILED
-        job.error_message = "학습 결과 파일을 찾을 수 없습니다."
-        db.commit()
-        notify_training_finished(db, run, "training_failed")
+        _fail_training_run(db, run, job, "학습 결과 파일을 찾을 수 없습니다.")
         return
 
     best_weight_path = result.run_dir / "weights" / "best.pt"
     last_weight_path = result.run_dir / "weights" / "last.pt"
     if not best_weight_path.is_file() or not last_weight_path.is_file():
-        run.status = "failed"
-        run.finished_at = datetime.now(timezone.utc)
-        job.status = FAILED
-        job.error_message = "학습 모델 아티팩트 파일을 찾을 수 없습니다."
-        db.commit()
-        notify_training_finished(db, run, "training_failed")
+        _fail_training_run(db, run, job, "학습 모델 아티팩트 파일을 찾을 수 없습니다.")
         return
 
     try:
@@ -591,12 +587,7 @@ def handle_inference_job(db: Session, job: Job) -> None:
 
     artifact = db.get(ModelArtifact, run.model_artifact_id)
     if artifact is None:
-        run.status = "failed"
-        run.finished_at = datetime.now(timezone.utc)
-        job.status = FAILED
-        job.error_message = "추론에 사용할 모델 아티팩트를 찾을 수 없습니다."
-        db.commit()
-        notify_inference_finished(db, run, "inference_failed")
+        _fail_inference_run(db, run, job, "추론에 사용할 모델 아티팩트를 찾을 수 없습니다.")
         return
 
     now = datetime.now(timezone.utc)
@@ -616,28 +607,21 @@ def handle_inference_job(db: Session, job: Job) -> None:
             config=_inference_config(run),
         )
     except Exception as exc:
-        run.status = "failed"
-        run.finished_at = datetime.now(timezone.utc)
         run.output_path = str(output_dir)
-        job.status = FAILED
         if isinstance(exc, FileNotFoundError):
             stdout_log_path.parent.mkdir(parents=True, exist_ok=True)
             stdout_log_path.touch(exist_ok=True)
-            job.error_message = "YOLO 실행 파일을 찾을 수 없습니다."
+            message = "YOLO 실행 파일을 찾을 수 없습니다."
         else:
-            job.error_message = str(exc) or "추론 실행에 실패했습니다."
-        db.commit()
-        notify_inference_finished(db, run, "inference_failed")
+            message = str(exc) or "추론 실행에 실패했습니다."
+        _fail_inference_run(db, run, job, message)
         return
 
     run.output_path = str(result.output_dir)
     if result.exit_code != 0:
-        run.status = "failed"
-        run.finished_at = datetime.now(timezone.utc)
-        job.status = FAILED
-        job.error_message = f"추론 프로세스가 실패했습니다. 종료 코드: {result.exit_code}"
-        db.commit()
-        notify_inference_finished(db, run, "inference_failed")
+        _fail_inference_run(
+            db, run, job, f"추론 프로세스가 실패했습니다. 종료 코드: {result.exit_code}"
+        )
         return
 
     try:

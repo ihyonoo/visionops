@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 from pathlib import Path
-import subprocess
 from typing import Any
 
+from app.services.process import stream_command_to_log
 from app.services.runtime import runtime_yolo_executable
 
 
@@ -48,9 +48,7 @@ def run_yolo_inference(
     config: dict[str, Any] | None = None,
     yolo_executable: str | None = None,
 ) -> InferenceResult:
-    log_dir = output_dir / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    stdout_log_path = log_dir / "stdout.log"
+    stdout_log_path = output_dir / "logs" / "stdout.log"
     command = build_yolo_predict_command(
         yolo_executable=yolo_executable or runtime_yolo_executable(),
         model_path=model_path,
@@ -59,19 +57,7 @@ def run_yolo_inference(
         config=config,
     )
 
-    with stdout_log_path.open("w", encoding="utf-8") as log_file:
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-        )
-        assert process.stdout is not None
-        for line in process.stdout:
-            log_file.write(line)
-            log_file.flush()
-        exit_code = process.wait()
+    exit_code = stream_command_to_log(command, stdout_log_path)
 
     return InferenceResult(
         exit_code=exit_code,
