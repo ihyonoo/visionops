@@ -137,6 +137,30 @@ sys.exit(0)
     return executable
 
 
+def make_fake_yolo_predict_saves_image_without_labels(tmp_path: Path) -> Path:
+    executable = tmp_path / "bin" / "yolo"
+    executable.parent.mkdir(parents=True, exist_ok=True)
+    executable.write_text(
+        """#!/usr/bin/env python3
+import shutil
+import sys
+from pathlib import Path
+
+args = dict(arg.split("=", 1) for arg in sys.argv[3:] if "=" in arg)
+source = Path(args["source"])
+input_image = next(path for path in source.iterdir() if path.suffix.lower() == ".jpg")
+run_dir = Path(args["project"]) / args["name"]
+run_dir.mkdir(parents=True, exist_ok=True)
+shutil.copy2(input_image, run_dir / input_image.name)
+print("plain yolo output without labels")
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    return executable
+
+
 def _create_project_training_artifact(db, tmp_path: Path, project_id: str = "project-1"):
     project = Project(id=project_id, name="라인 A", description="", task_type="detection")
     dataset = Dataset(
@@ -610,7 +634,8 @@ def test_inference_worker_records_input_images_when_no_detections(
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
     input_dir = tmp_path / "images"
     input_dir.mkdir()
-    (input_dir / "image1.jpg").write_text("source", encoding="utf-8")
+    source_image = input_dir / "image1.jpg"
+    Image.new("RGB", (240, 160), color="white").save(source_image)
     run = InferenceRun(
         id="inference-no-detections",
         project_id=project.id,
@@ -634,11 +659,59 @@ def test_inference_worker_records_input_images_when_no_detections(
         select(InferencePrediction).where(InferencePrediction.inference_run_id == run.id)
     )
     assert prediction is not None
-    assert prediction.image_path == str(input_dir / "image1.jpg")
-    assert prediction.output_image_path == ""
-    assert prediction.prediction_json["output_image_path"] == ""
+    assert prediction.image_path == str(source_image)
     assert prediction.prediction_json["detections"] == []
     assert prediction.max_confidence == 0.0
+    # No detections still yields a result image: the original image, without boxes.
+    assert prediction.output_image_path
+    assert "visionops_rendered" in Path(prediction.output_image_path).parts
+    assert Path(prediction.output_image_path).is_file()
+    original = Image.open(source_image).convert("RGB")
+    rendered = Image.open(prediction.output_image_path).convert("RGB")
+    assert ImageChops.difference(original, rendered).getbbox() is None
+
+
+def test_inference_worker_renders_original_when_yolo_saves_image_without_labels(
+    db, tmp_path, monkeypatch
+):
+    project, _dataset, _training_run, artifact = _create_project_training_artifact(db, tmp_path)
+    fake_yolo = make_fake_yolo_predict_saves_image_without_labels(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_yolo.parent}:{os.environ.get('PATH', '')}")
+    input_dir = tmp_path / "images"
+    input_dir.mkdir()
+    source_image = input_dir / "image1.jpg"
+    Image.new("RGB", (240, 160), color="white").save(source_image)
+    run = InferenceRun(
+        id="inference-no-labels",
+        project_id=project.id,
+        model_artifact_id=artifact.id,
+        name="batch-test",
+        input_type="folder",
+        input_path=str(input_dir),
+        status="queued",
+        config={"conf": 0.25, "imgsz": 640},
+    )
+    job = Job(id="job-inference-no-labels", type="inference", target_id=run.id, status="running")
+    db.add_all([run, job])
+    db.commit()
+
+    handle_inference_job(db, job)
+
+    db.refresh(run)
+    assert run.status == "completed"
+    assert run.prediction_count == 1
+    prediction = db.scalar(
+        select(InferencePrediction).where(InferencePrediction.inference_run_id == run.id)
+    )
+    assert prediction is not None
+    assert prediction.prediction_json["detections"] == []
+    # YOLO saved the image but found nothing: still show the original as the result image.
+    assert prediction.output_image_path
+    assert "visionops_rendered" in Path(prediction.output_image_path).parts
+    assert Path(prediction.output_image_path).is_file()
+    original = Image.open(source_image).convert("RGB")
+    rendered = Image.open(prediction.output_image_path).convert("RGB")
+    assert ImageChops.difference(original, rendered).getbbox() is None
 
 
 def test_inference_worker_maps_nested_output_to_nested_input(db, tmp_path, monkeypatch):

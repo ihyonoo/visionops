@@ -427,9 +427,6 @@ def _render_prediction_image(
     relative_image_path: Path,
     detections: list[dict],
 ) -> Path | None:
-    if not detections:
-        return None
-
     try:
         image = Image.open(image_path).convert("RGB")
     except Exception:
@@ -554,12 +551,18 @@ def _write_inference_predictions(
             max_confidence=max_confidence,
         )
 
-    for image_path in input_by_relative.values():
+    for relative_image_path, image_path in input_by_relative.items():
         if str(image_path) in recorded_inputs:
             continue
+        visionops_rendered_image = _render_prediction_image(
+            image_path=image_path,
+            output_dir=output_dir,
+            relative_image_path=relative_image_path,
+            detections=[],
+        )
         add_prediction(
             image_path=image_path,
-            output_image_path=None,
+            output_image_path=visionops_rendered_image,
             detections=[],
             max_confidence=0.0,
         )
