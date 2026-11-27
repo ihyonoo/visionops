@@ -20,7 +20,7 @@ describe("api client", () => {
 
     expect(result).toEqual({ ok: true });
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:8000/api/projects",
+      "http://127.0.0.1:8100/api/projects",
       expect.objectContaining({
         body: JSON.stringify({ name: "demo" }),
         headers: expect.objectContaining({
@@ -47,7 +47,7 @@ describe("api client", () => {
     await apiPost<{ ok: boolean }>("/api/projects/p1/datasets/upload", formData);
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:8000/api/projects/p1/datasets/upload",
+      "http://127.0.0.1:8100/api/projects/p1/datasets/upload",
       expect.objectContaining({
         body: formData,
         headers: expect.not.objectContaining({

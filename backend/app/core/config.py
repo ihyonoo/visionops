@@ -7,8 +7,8 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./vision_ops_data/app.db"
     artifact_root: Path = Path("./vision_ops_data")
     cors_origins: list[str] = [
-        "http://127.0.0.1:5173",
-        "http://localhost:5173",
+        "http://127.0.0.1:5273",
+        "http://localhost:5273",
     ]
 
     model_config = SettingsConfigDict(env_prefix="VISIONOPS_")

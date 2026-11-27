@@ -11,7 +11,7 @@ type LogViewerProps = {
   status: string | null | undefined;
 };
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000";
+const API_BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8100";
 
 function buildStreamUrl(projectId: string, runId: string, offset: number | null): string {
   const base = API_BASE.replace(/\/$/, "");

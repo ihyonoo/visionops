@@ -32,7 +32,7 @@ export function buildServiceDefinitions({ rootDir, pythonExecutable }) {
         "--host",
         "127.0.0.1",
         "--port",
-        "8000",
+        "8100",
       ],
       cwd: path.join(rootDir, "backend"),
     },

@@ -1,6 +1,6 @@
 {
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "dev": "vite --host 127.0.0.1 --port 5273 --strictPort",
     "build": "tsc && vite build",
     "test": "vitest run --passWithNoTests"
   },
