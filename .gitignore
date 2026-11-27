@@ -14,5 +14,7 @@ vision_ops_data/
 *.pt
 docs/
 DESIGN.md
-docs/superpowers
+docs/
 .worktrees/
+CLAUDE.md
+AGENTS.md
